@@ -77,7 +77,7 @@ jobs:
             fi
             npm run desktop:build || return
             if [ '${{ matrix.asset }}' = macos ]; then
-              node scripts/bundle-macos.mjs --dmg || return
+              PATH="$PWD/node_modules/.bin:$PATH" node scripts/bundle-macos.mjs --dmg || return
             fi
           }
           if ! build_all > ../build.log 2>&1; then
