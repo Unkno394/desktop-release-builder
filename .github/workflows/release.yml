@@ -24,11 +24,6 @@ jobs:
             asset: windows
             extension: exe
     runs-on: ${{ matrix.os }}
-    env:
-      GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
-      PRIVATE_REPO: ${{ secrets.PRIVATE_REPO }}
-      RELEASE_ENV: ${{ secrets.RELEASE_ENV }}
-      RELEASE_TAG: ${{ inputs.release_tag }}
     steps:
       - uses: actions/setup-node@v4
         with:
@@ -56,6 +51,11 @@ jobs:
         if: runner.os == 'Windows'
       - name: Build and upload to private release
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          PRIVATE_REPO: ${{ secrets.PRIVATE_REPO }}
+          RELEASE_ENV: ${{ secrets.RELEASE_ENV }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -eu
           if ! gh repo clone "$PRIVATE_REPO" src -- --branch "$RELEASE_TAG" --depth 1 --quiet > clone.log 2>&1; then
@@ -94,13 +94,13 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-24.04
-    env:
-      GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
-      PRIVATE_REPO: ${{ secrets.PRIVATE_REPO }}
-      RELEASE_TAG: ${{ inputs.release_tag }}
     steps:
       - name: Verify all installers and publish private release
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          PRIVATE_REPO: ${{ secrets.PRIVATE_REPO }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -eu
           gh release view "$RELEASE_TAG" --repo "$PRIVATE_REPO" --json assets --jq '.assets[].name' > assets.txt
