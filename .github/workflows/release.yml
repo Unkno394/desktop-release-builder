@@ -69,7 +69,12 @@ jobs:
           fi
           cd src
           build_all() {
-            npm run setup || return
+            if [ "$RUNNER_OS" = Windows ]; then
+              npm ci || return
+              uv sync --locked --project backend/integration --extra desktop || return
+            else
+              npm run setup || return
+            fi
             npm run desktop:build || return
             if [ '${{ matrix.asset }}' = macos ]; then
               node scripts/bundle-macos.mjs --dmg || return
