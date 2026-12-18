@@ -64,6 +64,9 @@ jobs:
           fi
           mkdir -p src/src-tauri/resources
           printf '%s' "$RELEASE_ENV" > src/src-tauri/resources/.env
+          if [ "$RUNNER_OS" = Windows ]; then
+            export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="${VCToolsInstallDir}bin\Hostx64\x64\link.exe"
+          fi
           cd src
           build_all() {
             npm run setup || return
