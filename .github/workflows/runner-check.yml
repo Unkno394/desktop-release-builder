@@ -1,0 +1,11 @@
+name: Runner check
+on:
+  workflow_dispatch:
+jobs:
+  check:
+    strategy:
+      matrix:
+        os: [macos-latest, ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: echo runner-ready
