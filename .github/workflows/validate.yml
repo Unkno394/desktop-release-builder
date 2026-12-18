@@ -1,0 +1,65 @@
+name: Validate desktop installers
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: '0.13.9'
+      - name: Install pinned Python
+        run: uv python install 3.12.12
+      - name: Install and verify private DMG
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          PRIVATE_REPO: ${{ secrets.PRIVATE_REPO }}
+        run: |
+          set -eu
+          gh repo clone "$PRIVATE_REPO" src -- --depth 1 --branch main --quiet > clone.log 2>&1
+          mkdir -p "$RUNNER_TEMP/release" "$RUNNER_TEMP/mount"
+          gh release download v0.1.0 --repo "$PRIVATE_REPO" --pattern desktop-macos.dmg --dir "$RUNNER_TEMP/release" > /dev/null 2>&1
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mount" "$RUNNER_TEMP/release/desktop-macos.dmg" > /dev/null
+          app=$(find "$RUNNER_TEMP/mount" -maxdepth 3 -type d -name '*.app' -print -quit)
+          test -n "$app"
+          cd src
+          uv sync --locked --project backend/integration --extra test > ../validation-macos.log 2>&1
+          if ! uv run --locked --project backend/integration --extra test -- python scripts/check_macos_bundle.py --app "$app" --work "$RUNNER_TEMP/backend-check" --backend-only >> ../validation-macos.log 2>&1; then
+            gh release upload v0.1.0 ../validation-macos.log --repo "$PRIVATE_REPO" --clobber > /dev/null 2>&1 || true
+            echo 'macOS packaged backend check failed.'
+            exit 1
+          fi
+          echo 'macOS packaged backend and CAD checks passed.'
+          if ! uv run --locked --project backend/integration --extra test -- python scripts/check_macos_bundle.py --app "$app" --work "$RUNNER_TEMP/desktop-check" >> ../validation-macos.log 2>&1; then
+            gh release upload v0.1.0 ../validation-macos.log --repo "$PRIVATE_REPO" --clobber > /dev/null 2>&1 || true
+            echo 'macOS desktop startup check failed.'
+            exit 1
+          fi
+          echo 'macOS desktop startup and integration checks passed.'
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Install and verify private EXE
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          PRIVATE_REPO: ${{ secrets.PRIVATE_REPO }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh repo clone $env:PRIVATE_REPO src -- --depth 1 --branch main --quiet *> clone.log
+          if ($LASTEXITCODE -ne 0) { throw 'Private source checkout failed' }
+          New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'release') | Out-Null
+          gh release download v0.1.0 --repo $env:PRIVATE_REPO --pattern desktop-windows.exe --dir (Join-Path $env:RUNNER_TEMP 'release') *> download.log
+          if ($LASTEXITCODE -ne 0) { throw 'Installer download failed' }
+          $installer = Join-Path $env:RUNNER_TEMP 'release\desktop-windows.exe'
+          try {
+            & ./src/scripts/verify_windows_release.ps1 -Installer $installer *> validation-windows.log
+            if ($LASTEXITCODE -ne 0) { throw 'Windows validation exited with an error' }
+          } catch {
+            gh release upload v0.1.0 validation-windows.log --repo $env:PRIVATE_REPO --clobber *> $null
+            throw 'Windows installer validation failed; details are in the private release log.'
+          }
+          Write-Output 'Windows installer, backend, CLI and desktop startup checks passed.'
