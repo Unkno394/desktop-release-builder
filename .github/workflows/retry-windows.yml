@@ -1,0 +1,90 @@
+name: Retry Windows desktop package
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Private release tag
+        required: true
+        default: v0.1.0
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            asset: windows
+            extension: exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.24.0'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.94.0'
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: '0.13.9'
+      - name: Install pinned Python
+        run: uv python install 3.12.12
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: brew install cmake opencascade poppler libgsf sqlite
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential cmake libtbb-dev libocct-foundation-dev libocct-modeling-data-dev libocct-modeling-algorithms-dev libocct-data-exchange-dev libocct-visualization-dev curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf poppler-utils libgsf-bin sqlite3
+      - name: Install Windows dependencies
+        if: runner.os == 'Windows'
+        run: choco install cmake sqlite -y
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Build and upload to private release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          PRIVATE_REPO: ${{ secrets.PRIVATE_REPO }}
+          RELEASE_ENV: ${{ secrets.RELEASE_ENV }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -eu
+          if ! gh repo clone "$PRIVATE_REPO" src -- --branch "$RELEASE_TAG" --depth 1 --quiet > clone.log 2>&1; then
+            echo 'Private source checkout failed.'
+            exit 1
+          fi
+          mkdir -p src/src-tauri/resources
+          printf '%s' "$RELEASE_ENV" > src/src-tauri/resources/.env
+          if [ "$RUNNER_OS" = Windows ]; then
+            export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="${VCToolsInstallDir}bin\Hostx64\x64\link.exe"
+          fi
+          cd src
+          build_all() {
+            npm run setup || return
+            npm run desktop:build || return
+            if [ '${{ matrix.asset }}' = macos ]; then
+              node scripts/bundle-macos.mjs --dmg || return
+            fi
+          }
+          if ! build_all > ../build.log 2>&1; then
+            cp ../build.log "../build-failure-${{ matrix.asset }}.log"
+            gh release upload "$RELEASE_TAG" "../build-failure-${{ matrix.asset }}.log" --repo "$PRIVATE_REPO" --clobber > /dev/null 2>&1 || true
+            echo 'Build failed; private release contains the build log.'
+            exit 1
+          fi
+          case '${{ matrix.asset }}' in
+            macos) bundle_dir=src-tauri/target/release/bundle/dmg ;;
+            linux) bundle_dir=src-tauri/target/release/bundle/appimage ;;
+            windows) bundle_dir=src-tauri/target/release/bundle/nsis ;;
+          esac
+          bundle=$(find "$bundle_dir" -maxdepth 1 -type f -name '*.${{ matrix.extension }}' -print -quit)
+          if [ -z "$bundle" ]; then
+            echo 'Installer missing from successful build.'
+            exit 1
+          fi
+          cp "$bundle" "../desktop-${{ matrix.asset }}.${{ matrix.extension }}"
+          gh release upload "$RELEASE_TAG" "../desktop-${{ matrix.asset }}.${{ matrix.extension }}" --repo "$PRIVATE_REPO" --clobber > /dev/null 2>&1
+          echo 'Installer uploaded to private release.'
